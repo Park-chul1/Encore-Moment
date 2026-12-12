@@ -263,6 +263,12 @@ def test_live_view_shows_the_webcam_and_the_receipt_and_clears_when_folded(tmp_p
         workspace.refresh()
         assert monitor.status.text().startswith("Detector confirmed a camera frame")
         assert "123 ms" in monitor.status.text()
+        assert monitor.confirmed.image.isNull()
+        monitor.diagnostics.click()
+        assert monitor.confirmed.key == frame[:2]
+        session.set_sensor("microphone", False)
+        workspace.refresh()
+        assert monitor.confirmed.image.isNull() and not monitor.local.image.isNull()
         toggle.click()
         assert not session.monitor_frames and session.confirmed_image is None
         assert monitor.local.image.isNull() and monitor.screen.image.isNull()

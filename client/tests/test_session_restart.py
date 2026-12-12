@@ -46,6 +46,10 @@ class FakeRecorder:
     def __init__(self, made, index, session, *, may_commit):
         made.append(self)
         self.session = session
+        self.last_saved_path = None
+        self.can_save_recent = False
+        self.jobs = {}
+        self.last_saved = self.exporting = None
         self.error = None
         self.listener = None
         self.opened, self.closed, self.audio, self.events = [], [], [], []

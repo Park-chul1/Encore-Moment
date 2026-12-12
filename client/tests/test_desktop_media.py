@@ -104,6 +104,10 @@ def test_workspace_routes_accepted_event_and_timeline_playback(tmp_path, monkeyp
 
     class Recorder:
         def __init__(self, _index, _session, *, may_commit):
+            self.last_saved_path = None
+            self.can_save_recent = False
+            self.jobs = {}
+            self.last_saved = self.exporting = None
             self.error = None
             self.events = []
             self.may_commit = may_commit

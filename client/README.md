@@ -11,6 +11,14 @@ See the [root README](../README.md) for the common entry point and team workflow
 `ui_main.py` and `python -m encore_client.session` are aliases for the common entry point.
 The documentation below preserves implementation details for the player and EM-23. Earlier test counts describe their original validation; consult the PR for the latest integration results.
 
+## Save the last 10 seconds from the webcam
+
+Start a live session and turn on **Camera**. The floating preview keeps showing the webcam when you minimize the main window. Closing the preview leaves recording on. Open **Live camera and screen** to show it again, check the detector-confirmed frame or save from the main window.
+
+Once the first video fragment closes, **Save last 10 s** saves up to ten seconds of completed footage and any available microphone audio. It works during a detector disconnect. Keep the camera on until **Last saved** appears. Choose **Play last saved clip** or open **All highlights → Saved clips**. The default location is `artifacts/` next to `clip_index.json`. Turning the camera off clears the preview and cancels unfinished clips.
+
+On Ubuntu with the V1 service forwarded to `127.0.0.1:8765`, run `./scripts/encore-camera` from the repository root. The launcher requests JPEG frames and prefers XWayland on GNOME Wayland so the preview can stay on top. The window manager controls whether it honors this request.
+
 ## Share a saved clip to Instagram or Twitch
 
 In **Saved clips**, select a playable clip, choose **Share… → Instagram** or **Share… → Twitch**, then choose where to save the MP4. The app exports the camera and recorded room audio between the current trim borders. It opens the platform in your browser once the export finishes. Use **Copy file path** in the dialog to locate the MP4 in the site's file picker.

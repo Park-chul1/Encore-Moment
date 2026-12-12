@@ -101,13 +101,14 @@ class GstCamera:
             if name not in ("splitmuxsink-fragment-opened", "splitmuxsink-fragment-closed"):
                 continue
             path = Path(info.get_value("location"))
-            ms = info.get_value("running-time") // Gst.MSECOND
+            running_time = info.get_value("running-time")
             if name.endswith("opened"):
-                self.opened[path] = ms
+                self.opened[path] = running_time
             else:
-                start = self.opened.pop(path)
-                end = (start + info.get_value("fragment-duration") // Gst.MSECOND
-                       if info.has_field("fragment-duration") else ms)
+                opened_at = self.opened.pop(path)
+                closed_at = (opened_at + info.get_value("fragment-duration")
+                             if info.has_field("fragment-duration") else running_time)
+                start, end = opened_at // Gst.MSECOND, closed_at // Gst.MSECOND
                 if end > start and self.clock_origin is not None:
                     segments.append(Segment(path, self.clock_origin + start, self.clock_origin + end,
                                             path.stat().st_size))

@@ -256,6 +256,13 @@ class Workspace(QWidget):
         if self.recorder is not None:
             # The webcam and the screen as they are recorded, and the detector's receipt line.
             self.capture_monitor = CaptureMonitor()
+            # A new session replaces the recorder. Resolve it at click time.
+            for button in (self.capture_monitor.save, self.capture_monitor.floating_save):
+                button.clicked.connect(self._save_recent)
+            self.capture_monitor.play.clicked.connect(self._play_last_saved)
+            self.capture_monitor.pin.toggled.connect(self._refresh_monitor)
+            self.capture_monitor.diagnostics.toggled.connect(self._refresh_monitor)
+            self.camera_panel.stop_btn.clicked.connect(self._refresh_monitor)
             toggle, monitor = self._section("Live camera and screen", self.capture_monitor)
             inner.addWidget(toggle)
             inner.addWidget(monitor)
@@ -529,9 +536,31 @@ class Workspace(QWidget):
         self.session_panel.end()
         self.refresh()
 
+    def _save_recent(self):
+        self.recorder.save_recent()
+        self._refresh_monitor()
+
+    def _last_playable(self):
+        # Respect deleted and pending-deletion clips even if a file is still on disk.
+        saved = self.recorder.last_saved_path
+        if saved is not None:
+            for clip in self.clips.clips:
+                if clip.path == saved.name:
+                    return playable_path(clip, self.clips.index_path.parent)
+        return None
+
+    def _play_last_saved(self):
+        self.clips.sync()
+        path = self._last_playable()
+        if path is not None:
+            self.play_clip(path)
+
     def _refresh_monitor(self):
         if self.capture_monitor is None:
             return
+        self.capture_monitor.refresh_preview(self.recorder, self.camera.state is CameraState.ON,
+                                             self.session.view.sensors["microphone"].enabled)
+        self.capture_monitor.play.setEnabled(self._last_playable() is not None)
         visible = self.capture_monitor.isVisible()
         if self.session.monitor_frames and not visible:
             self.session.clear_frame_receipts()
@@ -722,6 +751,7 @@ class Workspace(QWidget):
         else:
             self.camera_panel.enable()
         self._refresh_toggles()
+        self._refresh_monitor()
 
     def _toggle_microphone(self):
         if self.microphone is not None:
@@ -764,6 +794,8 @@ class Workspace(QWidget):
             dialog.reject()
         self.timer.stop()
         self.session_panel.timer.stop()
+        if self.capture_monitor is not None:
+            self.capture_monitor.floating.close()
         if self.camera is not None:
             self.camera.stop_for_session_end()
         if self.recorder is not None:

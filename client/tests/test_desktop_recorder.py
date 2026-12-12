@@ -115,6 +115,27 @@ def test_frames_are_offered_by_audio_span_and_forgotten_when_the_camera_stops(tm
     dev.shutdown()
 
 
+def test_save_recent_caps_the_window_and_cancels_when_camera_stops(tmp_path):
+    now, ctl, dev = rig(tmp_path)
+    assert not dev.can_save_recent
+    ctl.enable()
+    dev.poll([])
+    assert not dev.can_save_recent
+    segment(dev.camera, now[0], now[0] + 13_000, b"capture fixture")
+    now[0] += 13_000
+    dev.poll([])
+    assert dev.can_save_recent
+    dev.save_recent()
+    assert not dev.can_save_recent
+    dev.save_recent()
+    job, = dev.jobs.values()
+    assert job.row["window_ms"] == [now[0] - 10_000, now[0]]
+    assert job.row["event_ids"] == [] and job.handle_ms == 0
+    ctl.disable()
+    assert not dev.can_save_recent and not dev.jobs
+    assert load_index(dev.index)[0].status is ClipStatus.UNAVAILABLE
+
+
 def test_refires_capped_linked_parts_and_duplicate_revisions(tmp_path):
     _, ctl, dev = rig(tmp_path)
     ctl.enable()
@@ -207,6 +228,7 @@ def test_native_camera_audio_clip_decodes_and_persists(tmp_path, monkeypatch, ca
                 break
             time.sleep(0.06)
         assert rows[0].status == ClipStatus.PARTIAL, dev.error
+        assert dev.last_saved == ("gasp", "partial")
         row = json.loads(index.read_text())["clips"][0]
         assert row["window_ms"] == [start - 23_500, start + 1_500]
         assert row["trim_ms"] == [0, 1_500] and row["gaps"] == [[0.0, 23.5]]

@@ -94,10 +94,11 @@ def export(manifest, destination):
                 buf = sample.get_buffer()
                 if baseline is None:
                     baseline = buf.pts
-                ms = seg["start"] + (buf.pts - baseline) // Gst.MSECOND
-                duration = buf.duration // Gst.MSECOND if buf.duration != Gst.CLOCK_TIME_NONE else 100
+                elapsed = buf.pts - baseline
+                ms = seg["start"] + elapsed // Gst.MSECOND
+                duration = buf.duration if buf.duration != Gst.CLOCK_TIME_NONE else 100 * Gst.MSECOND
                 a = max(ms, seg["cut_start"])
-                b = min(ms + duration, seg["cut_end"])
+                b = min(seg["start"] + (elapsed + duration) // Gst.MSECOND, seg["cut_end"])
                 if a >= b:
                     continue
                 out = buf.copy_deep()

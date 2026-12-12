@@ -73,6 +73,13 @@ def select_video(video, low, high):
 class Job:
     row: dict
     final: bool
+    handle_ms: int = HANDLE_MS
+
+    @property
+    def bounds(self):
+        """Include editing margins only for reaction clips."""
+        start, end = self.row["window_ms"]
+        return start - self.handle_ms, end + self.handle_ms
 
 
 class DesktopRecorder:
@@ -91,6 +98,8 @@ class DesktopRecorder:
         self.budget = budget_bytes
         self.listener = self.camera = self.directory = self.generation = self.face = None
         self.faces = deque(maxlen=FACE_HISTORY)  # recent (capture ms, RGB), oldest first
+        self.last_saved = None
+        self.last_saved_path = None
         self.activated_ms = None
         self.microphone_on = None
         self.error = None
@@ -120,6 +129,8 @@ class DesktopRecorder:
         if not self.listener.admission_open(generation):
             return
         self.generation = generation
+        self.last_saved = None
+        self.last_saved_path = None
         self.error = None
         try:
             self.index.parent.mkdir(parents=True, exist_ok=True)
@@ -170,6 +181,28 @@ class DesktopRecorder:
             if image_ms < end_ms:
                 return self.generation, image_ms, rgb
         return None
+
+    @property
+    def can_save_recent(self):
+        return bool(self._admitted() and self.activated_ms is not None and self.video and len(self.jobs) < MAX_PENDING_JOBS
+                    and not any(job.row["event_type"] == "manual" for job in self.jobs.values()))
+
+    def save_recent(self):
+        """Queue up to ten seconds of completed camera fragments without a server event."""
+        if not self.can_save_recent:
+            return
+        # splitmuxsink may finish writing fragments out of order.
+        end = max(part.end for part in self.video)
+        start = max(min(part.start for part in self.video), end - 10_000)
+        clip_id = uuid.uuid4().hex
+        row = dict(clip_id=clip_id, event_type="manual", intensity=0, session_id=self.session.session_id,
+                   title="Webcam clip", timecode=format_ms(end - self.activated_ms), event_ids=[],
+                   window_ms=[start, end], status="pending", path=None, capture_owner=Path(self.directory.name).name)
+        try:
+            if self._store(row):
+                self.jobs[clip_id] = Job(row, final=True, handle_ms=0)
+        except (KeyError, ValueError, OSError) as exc:
+            self.error = f"Cannot save webcam clip: {exc}"
 
     def feed_audio(self, pcm, capture_ms):
         if not self._admitted() or not self.session.view.sensors["microphone"].enabled or not pcm:
@@ -290,12 +323,13 @@ class DesktopRecorder:
             if not self.may_commit(clip_id):
                 del self.jobs[clip_id]
                 continue
-            if not job.final or now < end + HANDLE_MS:
+            low, high = job.bounds
+            if not job.final or now < high:
                 continue
-            if not self.video or self.video[-1].end < end + HANDLE_MS:
-                if now < end + HANDLE_MS + 3_000:  # wait for splitmux to close the last GOP
-                    continue
-            segments, coverage = select_video(self.video, start - HANDLE_MS, end + HANDLE_MS)
+            # Wait for splitmux to close the last GOP, including asynchronous finalization.
+            if now < high + 3_000 and not any(part.end >= high for part in reversed(self.video)):
+                continue
+            segments, coverage = select_video(self.video, low, high)
             gaps = missing(start, end, coverage)
             if gaps == [[start, end]]:
                 self._unavailable(clip_id, row, "no_footage")
@@ -347,7 +381,9 @@ class DesktopRecorder:
                     raise OSError("no decoded frames inside the requested clip")
                 row.update(status="partial" if gaps else "ready", coverage_ms=actual,
                            gaps=[[(a - start) / 1000, (b - start) / 1000] for a, b in gaps])
-                self._store(row, media=output)
+                if self._store(row, media=output):
+                    self.last_saved = (row["event_type"], row["status"])
+                    self.last_saved_path = self.index.parent / row["path"]
         except (KeyError, ValueError, OSError) as exc:
             self.error = str(exc)
             self._unavailable(clip_id, row | {"path": None}, self.error)
@@ -357,11 +393,11 @@ class DesktopRecorder:
             output.unlink(missing_ok=True)
 
     def _evict(self):
-        windows = [j.row["window_ms"] for j in self.jobs.values()]
+        windows = [job.bounds for job in self.jobs.values()]
         total = sum(s.size for s in self.video + self.audio)
         live = sorted(self.video + self.audio, key=lambda s: s.end)
         for s in live:
-            if any(a - HANDLE_MS < s.end and s.start < b + HANDLE_MS for a, b in windows):
+            if any(a < s.end and s.start < b for a, b in windows):
                 continue
             if s.end >= self.clock() - RETENTION_MS and total <= self.budget:
                 break

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")/.."
+
+# GNOME honors the floating window's keep-above hint through XWayland.
+# Camera capture itself uses V4L2 in either display session.
+if [[ ${XDG_SESSION_TYPE:-} == wayland && -n ${DISPLAY:-} && -z ${QT_QPA_PLATFORM:-} ]]; then
+    export QT_QPA_PLATFORM='xcb;wayland'
+fi
+python_bin=python3
+if [[ -x .venv/bin/python ]]; then
+    python_bin=.venv/bin/python
+fi
+export PYTHONPATH="client${PYTHONPATH:+:$PYTHONPATH}"
+exec "$python_bin" -m encore_client --no-player --mic --camera-codec jpeg "$@"

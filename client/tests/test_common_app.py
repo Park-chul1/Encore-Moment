@@ -31,6 +31,63 @@ def wait_for(app, predicate):
     assert predicate(), "UI condition timed out"
 
 
+def test_minimized_webcam_keeps_recording_and_saved_clip_plays(app, tmp_path):
+    from encore_client.clips.capture import GstCamera, gst
+    from encore_client.clips.recorder import DesktopRecorder
+
+    pytest.importorskip("gi")
+    if not gst().ElementFactory.find("videotestsrc"):
+        pytest.skip("GStreamer test source unavailable")
+    index = tmp_path / "clip_index.json"
+    session = Session("ws://unused", "floating-preview-test")
+
+    def recorder(path, session, **options):
+        return DesktopRecorder(path, session, camera_factory=lambda d: GstCamera(d, source="videotestsrc"),
+                               permission_check=lambda: True, **options)
+
+    workspace = Workspace(session, None, index, recorder_factory=recorder)
+    # Exercise the video decoder without opening a system audio device.
+    workspace.clips.audio = object()
+    monitor = workspace.capture_monitor
+    try:
+        workspace.show()
+        assert not monitor.floating.isVisible()
+        session.state = Conn.DISCONNECTED  # Local camera and manual save need no inference server.
+        workspace.refresh()
+        workspace.camera_panel.enable_btn.click()
+        wait_for(app, lambda: monitor.floating.isVisible() and not monitor.floating_view.image.isNull())
+        monitor.floating.reject()
+        workspace.refresh()
+        assert not monitor.pin.isChecked() and monitor.floating_view.image.isNull()
+        assert workspace.recorder.latest_face() is not None
+        monitor.pin.click()
+        assert monitor.floating.isVisible()
+        key = monitor.floating_view.key
+        workspace.showMinimized()
+        wait_for(app, lambda: monitor.floating_view.key != key and len(workspace.recorder.video) >= 3)
+        assert monitor.floating.isVisible()
+        monitor.floating_save.click()
+        wait_for(app, lambda: monitor.play.isEnabled())
+        row, = json.loads(index.read_text())["clips"]
+        assert row["event_type"] == "manual" and row["status"] in {"ready", "partial"}
+        assert sum(b - a for a, b in row["coverage_ms"]) >= 1800
+        assert (tmp_path / row["path"]).stat().st_size > 0
+        workspace.showNormal()
+        workspace.camera_panel.stop_btn.click()
+        assert not monitor.floating.isVisible() and monitor.floating_view.image.isNull()
+        assert "Webcam clip" in workspace.clips.list.item(0).text()
+        monitor.play.click()
+        wait_for(app, lambda: workspace.clips.video.videoSink().videoFrame().isValid())
+        assert workspace.tabs.currentWidget() is workspace.clips
+        workspace.clips.confirm_delete = lambda _clip: True
+        assert workspace.clips.delete_selected()
+        workspace.refresh()
+        assert not monitor.play.isEnabled()
+    finally:
+        workspace.shutdown()
+        workspace.close()
+
+
 def test_workspace_receives_deduplicates_and_shows_actual_disconnect(app, tmp_path):
     scenario = load_scenario(ROOT / "contracts/samples/04_duplicate_delivery.json")
     server = FakeServer(scenario, port=0, interval_s=0.005).start()
@@ -78,6 +135,34 @@ def test_start_requires_content_anchor_and_missing_clip_cannot_play(app, tmp_pat
     finally:
         workspace.shutdown()
         workspace.close()
+
+
+def test_saved_clips_empty_save_play_and_stop(app, tmp_path):
+    from encore_client.clips.panel import ClipPanel
+
+    index = tmp_path / "index.json"
+    panel = ClipPanel(index)
+    panel.audio = object()  # No audio device required for the video-only check.
+    panel.show()
+    try:
+        assert "No saved clips yet" in panel.detail.text()
+        assert panel.list.isHidden() and panel.play_button.isHidden()
+        assert panel.stop_button.isHidden() and panel.video.isHidden()
+
+        sample = json.loads((ROOT / "samples/clip_index.json").read_text())["clips"][0]
+        (tmp_path / "saved.mp4").write_bytes((ROOT / "samples" / sample["path"]).read_bytes())
+        index.write_text(json.dumps({"clips": [sample | {"path": "saved.mp4"}]}))
+        panel.sync()
+        assert panel.list.isVisible() and panel.play_button.isEnabled()
+        assert panel.video.isHidden() and panel.stop_button.isHidden()
+        panel.play_button.click()
+        wait_for(app, lambda: panel.video.videoSink().videoFrame().isValid())
+        assert panel.video.isVisible() and panel.stop_button.isVisible()
+        panel.stop_button.click()
+        assert panel.video.isHidden() and panel.stop_button.isHidden()
+        assert "Playing" not in panel.detail.text()
+    finally:
+        panel.close()
 
 
 @pytest.mark.parametrize("scenario", sorted((ROOT / "contracts/samples").glob("*.json")))

@@ -61,6 +61,9 @@ class ClipPanel(QWidget):
         self.audio = None  # Listing or uploading a clip does not require a playback device.
         self.player = QMediaPlayer(self)
         self.player.setVideoOutput(self.video)
+        self.video.hide()
+        self.stop_button.hide()
+        self.player.playbackStateChanged.connect(self._playback_state_changed)
         self._play_range = ()     # (start, end) ms of the file: the chosen part, if the index has it
         self._start_on_load = None
         self.playing_id = None    # clip_id of the clip in the player, if it is in the index
@@ -136,9 +139,9 @@ class ClipPanel(QWidget):
             self.playing_clip = next((c for c in self.clips if c.clip_id == self.playing_id),
                                      self.playing_clip)
         for clip in self.clips:
-            self.list.addItem(f"{clip.event_type} · {clip.intensity:.2f} · {clip.timecode}\n"
-                              f"{self._status(clip)}")
-        row = next((i for i, c in enumerate(self.clips) if c.clip_id == selected), -1)
+            label = "Webcam clip" if clip.event_type == "manual" else f"{clip.event_type} · {clip.intensity:.2f}"
+            self.list.addItem(f"{label} · {clip.timecode}\n{self._status(clip)}")
+        row = next((i for i, c in enumerate(self.clips) if c.clip_id == selected), 0 if self.clips else -1)
         self.list.setCurrentRow(row)
         self.list.blockSignals(False)
         self.select(row)
@@ -156,6 +159,9 @@ class ClipPanel(QWidget):
     def select(self, _row):
         clip = self.selected()
         path = playable_path(clip, self.index_path.parent) if clip else None
+        for widget in (self.list, self.play_button, self.download_button, self.upload_button, self.share_button):
+            widget.setVisible(bool(self.clips))
+        self.delete_button.setVisible(bool(self.clips) and self.deletions is not None)
         self.play_button.setEnabled(path is not None)
         self.upload_button.setEnabled(path is not None and self.upload_dialog is None)
         self.download_button.setEnabled(path is not None and self.download_reason is None)
@@ -169,7 +175,8 @@ class ClipPanel(QWidget):
             and not (self.upload_dialog and self.upload_dialog.clip.clip_id == clip.clip_id)
             and clip.status not in (ClipStatus.DELETION_PENDING, ClipStatus.DELETED))
         text = (f"{clip.title}\n{self._status(clip)}" if clip
-                else "Select a saved clip" if self.clips else "No saved clips in this index.")
+                else "Select a saved clip" if self.clips else
+                "No saved clips yet. Turn on the camera to save a reaction or the last 10 seconds.")
         if clip is not None and clip.status is ClipStatus.PARTIAL and clip.gaps:
             text += f"\n{gap_detail(clip.gaps)}"
         if self.deletions is not None and self.deletions.journal_error:
@@ -195,9 +202,11 @@ class ClipPanel(QWidget):
             self.audio.mutedChanged.connect(warm_up.stop)
             self.audio.mutedChanged.disconnect(warm_up.stop)
             self.player.setAudioOutput(self.audio)
-        self.detail.setText(f"Playing {path.name}")
         target = path.resolve()
         selected = next((c for c in self.clips if playable_path(c, self.index_path.parent) == target), None)
+        if selected is not None:
+            self.list.setCurrentRow(self.clips.index(selected))
+        self.detail.setText(f"Playing {path.name}")
         trim = selected.trim_ms if selected else ()
         self._play_range = tuple(int(t) for t in trim) if len(trim) == 2 and trim[0] < trim[1] else ()
         self.playing_id = selected.clip_id if selected else None
@@ -209,6 +218,15 @@ class ClipPanel(QWidget):
         if self._play_range:
             self.player.setPosition(self._play_range[0])
         self.player.play()
+
+    def _playback_state_changed(self, state):
+        active = state != QMediaPlayer.PlaybackState.StoppedState
+        # The film stage and the standalone clip viewer manage their own Camera/Screen tabs.
+        if self.video.parentWidget() is self:
+            self.video.setVisible(active)
+        self.stop_button.setVisible(active)
+        if not active:
+            self.select(self.list.currentRow())
 
     def _loaded(self, state):
         if state == QMediaPlayer.MediaStatus.LoadedMedia and self._start_on_load is not None:
